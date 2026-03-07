@@ -1,3 +1,4 @@
+import CoreLocation
 import SQLiteData
 import SwiftUI
 
@@ -9,9 +10,10 @@ struct MapScreen: View {
 
     @Binding var path: [AppRoute]
 
-    @State private var editorMode: PointEditorScreen.Mode?
     @State private var searchQuery = ""
     @State private var selectedTagId: UUID?
+    @State private var isSearchSheetPresented = true
+    @State private var searchSheetDetent: PresentationDetent = .height(120)
 
     private var filteredPoints: [Point] {
         PointSearchMatcher.filter(
@@ -35,14 +37,16 @@ struct MapScreen: View {
             MKMapViewRepresentable(
                 points: filteredPoints,
                 onLongPress: { coordinate in
-                    editorMode = .create(coordinate: coordinate, suggestedName: nil)
+                    isSearchSheetPresented = false
+                    path.append(.createPoint(latitude: coordinate.latitude, longitude: coordinate.longitude, suggestedName: nil))
                 },
                 onSelectPoint: { pointId in
-                    guard let point = points.first(where: { $0.id == pointId }) else { return }
-                    editorMode = .edit(point)
+                    isSearchSheetPresented = false
+                    path.append(.editPoint(pointId: pointId))
                 },
                 onSelectPOI: { selection in
-                    editorMode = .create(coordinate: selection.coordinate, suggestedName: selection.name)
+                    isSearchSheetPresented = false
+                    path.append(.createPoint(latitude: selection.coordinate.latitude, longitude: selection.coordinate.longitude, suggestedName: selection.name))
                 }
             )
             .ignoresSafeArea()
@@ -61,59 +65,35 @@ struct MapScreen: View {
                     Image(systemName: "gearshape")
                 }
             }
-        }
-        .sheet(item: $editorMode) { editorMode in
-            PointEditorScreen(
-                mode: editorMode,
-                onRequestOpenNotifications: { path.append(.notifications) }
-            )
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    Menu {
-                        Button("すべて") {
-                            selectedTagId = nil
-                        }
-                        ForEach(tags) { tag in
-                            Button(tag.name) {
-                                selectedTagId = tag.id
-                            }
-                        }
-                    } label: {
-                        Label(selectedTagName, systemImage: "tag")
-                            .lineLimit(1)
-                    }
-                    .buttonStyle(.bordered)
-
-                    TextField("🔍 地点名・買うもの/やること", text: $searchQuery)
-                        .textFieldStyle(.roundedBorder)
-
-                    if !searchQuery.isEmpty || selectedTagId != nil {
-                        Button {
-                            searchQuery = ""
-                            selectedTagId = nil
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                    }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    path.append(.createNotification(pointId: nil))
+                } label: {
+                    Image(systemName: "plus")
                 }
-
-                Text("\(filteredPoints.count)件")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .background(.ultraThinMaterial)
+        }
+        .sheet(isPresented: $isSearchSheetPresented) {
+            PointSearchSheet(
+                points: filteredPoints,
+                entries: entries,
+                tags: tags,
+                selectedTagId: $selectedTagId,
+                query: $searchQuery,
+                detent: $searchSheetDetent
+            )
+            .interactiveDismissDisabled(true)
+            .presentationDetents([.height(120), .medium, .large], selection: $searchSheetDetent)
+            .presentationDragIndicator(.visible)
+            .presentationBackgroundInteraction(.enabled(upThrough: .medium))
         }
         .onReceive(NotificationCenter.default.publisher(for: .ikitsukeDidOpenPointFromNotification)) { notification in
-            guard let pointId = notification.object as? UUID,
-                  let point = points.first(where: { $0.id == pointId })
-            else { return }
-            editorMode = .edit(point)
+            guard let pointId = notification.object as? UUID else { return }
+            isSearchSheetPresented = false
+            path.append(.editPoint(pointId: pointId))
+        }
+        .onAppear {
+            isSearchSheetPresented = true
         }
     }
 }
