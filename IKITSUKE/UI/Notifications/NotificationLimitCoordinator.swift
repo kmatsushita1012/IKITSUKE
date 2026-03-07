@@ -6,9 +6,8 @@ import Observation
 final class NotificationLimitCoordinator {
     enum Mode: Equatable {
         case normal
-        case manualFreeSlot(pendingEnablePointId: UUID)
+        case manualFreeSlot(pendingEnableNotificationId: UUID)
     }
 
     var mode: Mode = .normal
 }
-

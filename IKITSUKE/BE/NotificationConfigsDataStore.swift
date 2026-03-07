@@ -18,21 +18,29 @@ enum EnableStrategy: Sendable, Equatable {
 
 struct NotificationConfigsDataStore: Sendable {
     var fetch: @Sendable (UUID) throws -> NotificationConfig?
+    var fetchByPoint: @Sendable (UUID) throws -> [NotificationConfig]
     var fetchEnabled: @Sendable () throws -> [NotificationConfig]
     var upsert: @Sendable (NotificationConfig) throws -> Void
     var setEnabled: @Sendable (UUID, Bool, EnableStrategy) throws -> EnableLimitResolution
     var disable: @Sendable (UUID) throws -> Void
-    var setDescription: @Sendable (UUID, String) throws -> Void
-    var setAlertType: @Sendable (UUID, NotificationAlertType) throws -> Void
     var setLastFiredAt: @Sendable (UUID, Date?) throws -> Void
 }
 
 extension NotificationConfigsDataStore: DependencyKey {
     static let liveValue: NotificationConfigsDataStore = NotificationConfigsDataStore(
-        fetch: { pointId in
+        fetch: { notificationId in
             @Dependency(\.defaultDatabase) var database
             return try database.read { db in
-                try NotificationConfig.find(pointId).fetchOne(db)
+                try NotificationConfig.find(notificationId).fetchOne(db)
+            }
+        },
+        fetchByPoint: { pointId in
+            @Dependency(\.defaultDatabase) var database
+            return try database.read { db in
+                try NotificationConfig
+                    .all
+                    .fetchAll(db)
+                    .filter { $0.pointId == pointId }
             }
         },
         fetchEnabled: {
@@ -49,19 +57,20 @@ extension NotificationConfigsDataStore: DependencyKey {
                 try NotificationConfig.upsert { config }.execute(db)
             }
         },
-        setEnabled: { pointId, isEnabled, strategy in
+        setEnabled: { notificationId, isEnabled, strategy in
             @Dependency(\.defaultDatabase) var database
             return try database.write { db in
-                let existing = try NotificationConfig.find(pointId).fetchOne(db)
+                let existing = try NotificationConfig.find(notificationId).fetchOne(db)
 
                 if isEnabled == false {
-                    var config = existing ?? NotificationConfig(id: pointId)
+                    guard var config = existing else { return .enabled }
                     config.isEnabled = false
                     try NotificationConfig.upsert { config }.execute(db)
                     return .enabled
                 }
 
-                if existing?.isEnabled == true {
+                guard var config = existing else { return .needsManual }
+                if config.isEnabled == true {
                     return .alreadyEnabled
                 }
 
@@ -70,7 +79,6 @@ extension NotificationConfigsDataStore: DependencyKey {
                     .fetchAll(db)
 
                 if enabledConfigs.count < AppDefaults.maxActiveNotifications {
-                    var config = existing ?? NotificationConfig(id: pointId)
                     config.isEnabled = true
                     config.lastEnabledAt = .now
                     try NotificationConfig.upsert { config }.execute(db)
@@ -90,7 +98,6 @@ extension NotificationConfigsDataStore: DependencyKey {
                     disabled.isEnabled = false
                     try NotificationConfig.upsert { disabled }.execute(db)
 
-                    var config = existing ?? NotificationConfig(id: pointId)
                     config.isEnabled = true
                     config.lastEnabledAt = .now
                     try NotificationConfig.upsert { config }.execute(db)
@@ -99,34 +106,18 @@ extension NotificationConfigsDataStore: DependencyKey {
                 }
             }
         },
-        disable: { pointId in
+        disable: { notificationId in
             @Dependency(\.defaultDatabase) var database
             try database.write { db in
-                var config = try NotificationConfig.find(pointId).fetchOne(db) ?? NotificationConfig(id: pointId)
+                guard var config = try NotificationConfig.find(notificationId).fetchOne(db) else { return }
                 config.isEnabled = false
                 try NotificationConfig.upsert { config }.execute(db)
             }
         },
-        setDescription: { pointId, description in
+        setLastFiredAt: { notificationId, lastFiredAt in
             @Dependency(\.defaultDatabase) var database
             try database.write { db in
-                var config = try NotificationConfig.find(pointId).fetchOne(db) ?? NotificationConfig(id: pointId)
-                config.description = description
-                try NotificationConfig.upsert { config }.execute(db)
-            }
-        },
-        setAlertType: { pointId, alertType in
-            @Dependency(\.defaultDatabase) var database
-            try database.write { db in
-                var config = try NotificationConfig.find(pointId).fetchOne(db) ?? NotificationConfig(id: pointId)
-                config.alertTypeValue = alertType
-                try NotificationConfig.upsert { config }.execute(db)
-            }
-        },
-        setLastFiredAt: { pointId, lastFiredAt in
-            @Dependency(\.defaultDatabase) var database
-            try database.write { db in
-                var config = try NotificationConfig.find(pointId).fetchOne(db) ?? NotificationConfig(id: pointId)
+                guard var config = try NotificationConfig.find(notificationId).fetchOne(db) else { return }
                 config.lastFiredAt = lastFiredAt
                 try NotificationConfig.upsert { config }.execute(db)
             }

@@ -79,8 +79,9 @@ actor LocationService {
             let enabledConfigs = try notificationConfigsDataStore.fetchEnabled()
             let notificationRadiusMeters = max(50, appSettings.notificationRadiusMeters())
 
-            let regions: [GeofenceRegion] = enabledConfigs.compactMap { config in
-                guard let point = pointById[config.id] else { return nil }
+            let enabledPointIds = Set(enabledConfigs.map(\.pointId))
+            let regions: [GeofenceRegion] = enabledPointIds.compactMap { pointId in
+                guard let point = pointById[pointId] else { return nil }
                 return GeofenceRegion(
                     pointId: point.id,
                     latitude: point.latitude,
@@ -110,9 +111,8 @@ actor LocationService {
 
     private func handleEnterRegion(pointId: UUID) async {
         do {
-            guard var config = try notificationConfigsDataStore.fetch(pointId),
-                  config.isEnabled
-            else { return }
+            let configs = try notificationConfigsDataStore.fetchByPoint(pointId).filter(\.isEnabled)
+            guard !configs.isEmpty else { return }
 
             guard let point = try await database.read({ db in
                 try Point.find(pointId).fetchOne(db)
@@ -122,42 +122,43 @@ actor LocationService {
             let reenterMinDistanceMeters = appSettings.reenterMinDistanceMeters()
             let now = Date()
 
-            if config.alertTypeValue == .oneTime, config.lastFiredAt != nil {
-                return
-            }
+            for var config in configs {
+                if config.alertTypeValue == .oneTime, config.lastFiredAt != nil {
+                    continue
+                }
 
-            if let lastFiredAt = config.lastFiredAt {
-                let intervalOK = now.timeIntervalSince(lastFiredAt) >= reenterIntervalSeconds
-                guard intervalOK else { return }
+                if let lastFiredAt = config.lastFiredAt {
+                    let intervalOK = now.timeIntervalSince(lastFiredAt) >= reenterIntervalSeconds
+                    guard intervalOK else { continue }
 
-                guard let exitLocation = lastExitLocationByPointId[pointId] else { return }
-                let pointLocation = CLLocation(latitude: point.latitude, longitude: point.longitude)
-                let distance = pointLocation.distance(from: exitLocation)
-                guard distance >= reenterMinDistanceMeters else { return }
-            }
+                    guard let exitLocation = lastExitLocationByPointId[pointId] else { continue }
+                    let pointLocation = CLLocation(latitude: point.latitude, longitude: point.longitude)
+                    let distance = pointLocation.distance(from: exitLocation)
+                    guard distance >= reenterMinDistanceMeters else { continue }
+                }
 
-            await bridge.scheduleImmediateNotification(
-                pointId: point.id,
-                pointName: point.name,
-                memo: config.description
-            )
-
-            config.lastFiredAt = now
-            try notificationConfigsDataStore.upsert(config)
-
-            switch config.alertTypeValue {
-            case .repeatAlert:
-                break
-            case .snooze:
-                await bridge.scheduleSnoozeNotification(
+                await bridge.scheduleImmediateNotification(
                     pointId: point.id,
                     pointName: point.name,
-                    memo: config.description,
-                    after: max(60, appSettings.snoozeIntervalSeconds())
+                    memo: config.description
                 )
-            case .oneTime:
-                try notificationConfigsDataStore.disable(point.id)
-                await bridge.stopMonitoring(point.id)
+
+                config.lastFiredAt = now
+                try notificationConfigsDataStore.upsert(config)
+
+                switch config.alertTypeValue {
+                case .repeatAlert:
+                    break
+                case .snooze:
+                    await bridge.scheduleSnoozeNotification(
+                        pointId: point.id,
+                        pointName: point.name,
+                        memo: config.description,
+                        after: max(60, appSettings.snoozeIntervalSeconds())
+                    )
+                case .oneTime:
+                    try notificationConfigsDataStore.disable(config.id)
+                }
             }
         } catch {
             assertionFailure("Failed to handle enter region: \(error)")

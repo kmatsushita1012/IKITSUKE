@@ -1,3 +1,4 @@
+import CoreLocation
 import Dependencies
 import SQLiteData
 import SwiftUI
@@ -22,7 +23,7 @@ struct RootView: View {
     private var enabledNotificationSignature: [String] {
         notificationConfigs
             .sorted(by: { $0.id.uuidString < $1.id.uuidString })
-            .map { "\($0.id.uuidString):\($0.isEnabled)" }
+            .map { "\($0.id.uuidString):\($0.pointId.uuidString):\($0.isEnabled)" }
     }
 
     var body: some View {
@@ -34,6 +35,29 @@ struct RootView: View {
                         NotificationsScreen(path: $path)
                     case .settings:
                         SettingsScreen()
+                    case let .createNotification(pointId):
+                        NotificationEditorScreen(
+                            mode: .create(initialPointId: pointId),
+                            onRequestOpenNotifications: { path = [.notifications] }
+                        )
+                    case let .editNotification(notificationId):
+                        NotificationEditorScreen(
+                            mode: .edit(notificationId: notificationId),
+                            onRequestOpenNotifications: { path = [.notifications] }
+                        )
+                    case let .createPoint(latitude, longitude, suggestedName):
+                        PointEditorScreen(
+                            mode: .create(
+                                coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: longitude),
+                                suggestedName: suggestedName
+                            )
+                        )
+                    case let .editPoint(pointId):
+                        if let point = points.first(where: { $0.id == pointId }) {
+                            PointEditorScreen(mode: .edit(point))
+                        } else {
+                            Text("地点が見つかりません")
+                        }
                     }
                 }
         }

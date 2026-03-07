@@ -17,8 +17,8 @@ enum NotificationAlertType: String, Codable, CaseIterable, Sendable {
 
 @Table
 struct NotificationConfig: Identifiable, Codable, Equatable, Sendable {
-    /// Primary key. `id` is the `Point.id` (1:1).
     let id: UUID
+    var pointId: UUID
     var isEnabled: Bool
     var description: String
     var alertType: String
@@ -31,7 +31,8 @@ struct NotificationConfig: Identifiable, Codable, Equatable, Sendable {
     }
 
     init(
-        id: UUID,
+        id: UUID = UUID(),
+        pointId: UUID,
         isEnabled: Bool = false,
         description: String = "",
         alertType: NotificationAlertType = .repeatAlert,
@@ -39,6 +40,7 @@ struct NotificationConfig: Identifiable, Codable, Equatable, Sendable {
         lastFiredAt: Date? = nil
     ) {
         self.id = id
+        self.pointId = pointId
         self.isEnabled = isEnabled
         self.description = description
         self.alertType = alertType.rawValue

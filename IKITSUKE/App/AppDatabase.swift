@@ -8,7 +8,7 @@ enum AppDatabase {
         let databasePath = URL.documentsDirectory
             .appending(path: "ikitsuke.sqlite")
             .path()
-        
+
         let database: DatabaseQueue = try DatabaseQueue(path: databasePath)
         try migrator.migrate(database)
         try seedDefaultsIfNeeded(database)
@@ -16,10 +16,11 @@ enum AppDatabase {
     }
 
     private static var migrator: DatabaseMigrator {
-        
         var migrator = DatabaseMigrator()
 
-        migrator.registerMigration("v1") { db in
+        migrator.eraseDatabaseOnSchemaChange = true
+
+        migrator.registerMigration("schema_v1_current_entities") { db in
             try db.execute(sql: "PRAGMA foreign_keys = ON;")
 
             try db.execute(
@@ -44,7 +45,7 @@ enum AppDatabase {
                   id BLOB PRIMARY KEY NOT NULL,
                   pointId BLOB NOT NULL REFERENCES points(id) ON DELETE CASCADE,
                   title TEXT NOT NULL,
-                  sortOrder INTEGER NOT NULL
+                  sortOrder INTEGER NOT NULL DEFAULT 0
                 );
                 """
             )
@@ -77,23 +78,17 @@ enum AppDatabase {
                 sql: """
                 CREATE TABLE notificationConfigs (
                   id BLOB PRIMARY KEY NOT NULL,
-                  isEnabled INTEGER NOT NULL,
-                  description TEXT NOT NULL,
+                  pointId BLOB NOT NULL REFERENCES points(id) ON DELETE CASCADE,
+                  isEnabled INTEGER NOT NULL DEFAULT 0,
+                  description TEXT NOT NULL DEFAULT '',
+                  alertType TEXT NOT NULL DEFAULT 'repeat',
                   lastEnabledAt DATETIME,
                   lastFiredAt DATETIME
                 );
                 """
             )
             try db.execute(sql: "CREATE INDEX notificationConfigs_isEnabled ON notificationConfigs(isEnabled);")
-        }
-
-        migrator.registerMigration("v2_notification_alert_type") { db in
-            try db.execute(
-                sql: """
-                ALTER TABLE notificationConfigs
-                ADD COLUMN alertType TEXT NOT NULL DEFAULT 'repeat';
-                """
-            )
+            try db.execute(sql: "CREATE INDEX notificationConfigs_pointId ON notificationConfigs(pointId);")
         }
 
         return migrator
